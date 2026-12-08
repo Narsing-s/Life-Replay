@@ -64,23 +64,41 @@ function installProductionExtendedRoutes({ app, q, auth, id, now, storage, enque
     });
   }
 
-  // Sharing: owner-only creation, explicit memory list, expiry and revocation.
+  // Sharing: owner-only creation, explicit memory selection, bounded expiry and revocation.
   app.post('/api/v1/shares', auth, async (req,res) => {
-    const memories=Array.isArray(req.body?.memoryIds)?req.body.memoryIds.slice(0,100):[];
-    if(!memories.length)return res.status(400).json({error:'memoryIds is required'});
-    const own=await q('SELECT id FROM memories WHERE user_id=$1 AND id=ANY($2)',[req.user.id,memories]);
-    if(own.rowCount!==memories.length)return res.status(403).json({error:'One or more memories are not owned by this account'});
-    const shareId=id(), token=crypto.randomBytes(24).toString('base64url');
-    const expires=req.body.expiresAt?new Date(req.body.expiresAt):null;
-    if(expires && Number.isNaN(expires.getTime()))return res.status(400).json({error:'Invalid expiresAt'});
-    const r=await q('INSERT INTO shares(id,user_id,token,title,visibility,expires_at,created_at) VALUES($1,$2,$3,$4,$5,$6,NOW()) RETURNING *',[shareId,req.user.id,token,text(req.body.title,200),['private','link'].includes(req.body.visibility)?req.body.visibility:'link',expires]);
-    for(const m of memories)await q('INSERT INTO share_items(share_id,memory_id) VALUES($1,$2)',[shareId,m]);
+    const memories=Array.isArray(req.body?.memoryIds)?[...new Set(req.body.memoryIds.map(String))]:[];
+    if(!memories.length||memories.length>100)return res.status(400).json({error:'Select between 1 and 100 memories to share'});
+    const own=await q('SELECT m.id FROM memories m LEFT JOIN memory_meta mm ON mm.memory_id=m.id WHERE m.user_id=$1 AND m.id=ANY($2) AND COALESCE(mm.deleted_at IS NULL,true)',[req.user.id,memories]);
+    if(own.rowCount!==memories.length)return res.status(404).json({error:'One or more selected memories were not found'});
+    const expires=req.body?.expiresAt?new Date(req.body.expiresAt):new Date(Date.now()+7*864e5);
+    if(!Number.isFinite(expires.getTime())||expires.getTime()<=Date.now()||expires.getTime()>Date.now()+90*864e5)return res.status(400).json({error:'Share expiry must be within the next 90 days'});
+    const shareId=id(), token=crypto.randomBytes(32).toString('base64url');
+    const client=await pool.connect();
+    let share;
+    try {
+      await client.query('BEGIN');
+      const r=await client.query('INSERT INTO shares(id,user_id,token,title,visibility,expires_at,created_at) VALUES($1,$2,$3,$4,$5,$6,NOW()) RETURNING *',[shareId,req.user.id,token,text(req.body.title,200),['private','link'].includes(req.body.visibility)?req.body.visibility:'link',expires.toISOString()]);
+      share=r.rows[0];
+      for(const memoryId of memories)await client.query('INSERT INTO share_items(share_id,memory_id) VALUES($1,$2)',[shareId,memoryId]);
+      await client.query('COMMIT');
+    } catch(error) {
+      try { await client.query('ROLLBACK'); } catch {}
+      throw error;
+    } finally {
+      client.release();
+    }
     await audit(req.user.id,'share.create','share',shareId,{count:memories.length});
-    res.status(201).json({share:{...r.rows[0],url:`/api/v1/shares/public/${token}`}});
+    res.status(201).json({share:{...share,url:`/api/v1/shares/public/${token}`}});
   });
   app.get('/api/v1/shares',auth,async(req,res)=>res.json({shares:(await q('SELECT id,title,visibility,expires_at,created_at,revoked_at,token FROM shares WHERE user_id=$1 ORDER BY created_at DESC',[req.user.id])).rows}));
   app.delete('/api/v1/shares/:id',auth,async(req,res)=>{const r=await q('UPDATE shares SET revoked_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING id',[req.params.id,req.user.id]);if(!r.rowCount)return res.status(404).json({error:'Share not found'});res.status(204).end();});
-  app.get('/api/v1/shares/public/:token',async(req,res)=>{const s=await q('SELECT * FROM shares WHERE token=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW())',[req.params.token]);if(!s.rowCount)return res.status(404).json({error:'Share not found or expired'});const items=await q('SELECT m.id,m.title,m.caption,m.place,m.date,m.media_url FROM share_items si JOIN memories m ON m.id=si.memory_id WHERE si.share_id=$1 AND m.user_id=$2',[s.rows[0].id,s.rows[0].user_id]);res.json({share:{id:s.rows[0].id,title:s.rows[0].title,visibility:s.rows[0].visibility,expiresAt:s.rows[0].expires_at},memories:items.rows.map(x=>({...x,mediaUrl:`/api/v1/media/${x.id}`}))});});
+  app.get('/api/v1/shares/public/:token',async(req,res)=>{
+    const s=await q('SELECT * FROM shares WHERE token=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW())',[req.params.token]);
+    if(!s.rowCount)return res.status(404).json({error:'Share not found or expired'});
+    const items=await q('SELECT m.id,m.title,m.caption,m.place,m.date,m.media_url FROM share_items si JOIN memories m ON m.id=si.memory_id LEFT JOIN memory_meta mm ON mm.memory_id=m.id WHERE si.share_id=$1 AND m.user_id=$2 AND COALESCE(mm.deleted_at IS NULL,true)',[s.rows[0].id,s.rows[0].user_id]);
+    if(!items.rowCount)return res.status(404).json({error:'No shared memories are available'});
+    res.json({share:{id:s.rows[0].id,title:s.rows[0].title,visibility:s.rows[0].visibility,expiresAt:s.rows[0].expires_at},memories:items.rows.map(x=>({...x,mediaUrl:`/api/v1/media/${x.id}`}))});
+  });
 
   app.get('/api/v1/comments/:memoryId',auth,async(req,res)=>{if(!(await userMemory(req.params.memoryId,req.user.id)).rowCount)return res.status(404).json({error:'Memory not found'});const r=await q('SELECT c.id,c.body,c.created_at,u.id user_id,u.name FROM comments c JOIN users u ON u.id=c.user_id WHERE c.memory_id=$1 ORDER BY c.created_at ASC',[req.params.memoryId]);res.json({comments:r.rows});});
   app.post('/api/v1/comments/:memoryId',auth,async(req,res)=>{if(!(await userMemory(req.params.memoryId,req.user.id)).rowCount)return res.status(404).json({error:'Memory not found'});const body=text(req.body?.body,5000);if(!body)return res.status(400).json({error:'body is required'});const r=await q('INSERT INTO comments(id,memory_id,user_id,body,created_at) VALUES($1,$2,$3,$4,NOW()) RETURNING *',[id(),req.params.memoryId,req.user.id,body]);res.status(201).json({comment:r.rows[0]});});
