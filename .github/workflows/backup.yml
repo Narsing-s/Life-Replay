@@ -24,23 +24,21 @@ jobs:
       AWS_SECRET_ACCESS_KEY: ${{ secrets.LIFEOS_BACKUP_SECRET_ACCESS_KEY }}
       AWS_DEFAULT_REGION: auto
       BACKUP_PASSPHRASE: ${{ secrets.LIFEOS_BACKUP_PASSPHRASE }}
+      PGCONNECT_TIMEOUT: '10'
     steps:
       - uses: actions/checkout@v4
       - name: Install PostgreSQL client and AWS CLI
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-client python3-pip gnupg
-          python3 -m pip install --user awscli
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Validate backup secrets
-        run: |
-          test -n "$BACKUP_PASSPHRASE"
-          test -n "$S3_BUCKET"
-          test -n "$S3_ENDPOINT"
+          sudo apt-get install -y postgresql-client awscli gnupg
+      - name: Validate backup configuration
+        run: node scripts/validate-backup-config.js
+      - name: Verify PostgreSQL connectivity
+        run: pg_isready --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE"
       - name: Dump database
         run: |
           mkdir -p backup
-          pg_dump --format=custom --no-owner --no-privileges > backup/lifereplay.dump
+          pg_dump --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --format=custom --no-owner --no-privileges --file backup/lifereplay.dump
           test -s backup/lifereplay.dump
       - name: Encrypt backup
         run: |

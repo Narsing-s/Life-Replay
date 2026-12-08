@@ -106,3 +106,64 @@ test('invalid credentials are rejected without leaking details', async () => {
   assert.equal(body.error, 'Incorrect email or password');
   assert.equal(body.password, undefined);
 });
+
+
+test('users cannot read or mutate another user memory', async () => {
+  async function register(name) {
+    const email = `${name.toLowerCase()}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
+    const { response, body } = await json('/api/auth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, email, password: 'correct-horse-battery-staple' })
+    });
+    assert.equal(response.status, 201);
+    return body.token;
+  }
+
+  const ownerToken = await register('Memory Owner');
+  const otherToken = await register('Other User');
+
+  const created = await json('/api/v1/memories', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${ownerToken}`
+    },
+    body: JSON.stringify({
+      title: 'Private regression-test memory',
+      caption: 'This record belongs only to its creator.',
+      date: '2026-12-08'
+    })
+  });
+
+  assert.equal(created.response.status, 201);
+  const memoryId = created.body.memory.id;
+  assert.ok(memoryId);
+
+  const otherList = await json('/api/v1/memories', {
+    headers: { authorization: `Bearer ${otherToken}` }
+  });
+  assert.equal(otherList.response.status, 200);
+  assert.equal(otherList.body.memories.some(memory => memory.id === memoryId), false);
+
+  const attemptedEdit = await json(`/api/v1/memories/${memoryId}`, {
+    method: 'PATCH',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${otherToken}`
+    },
+    body: JSON.stringify({ title: 'Unauthorized change' })
+  });
+  assert.equal(attemptedEdit.response.status, 404);
+
+  const attemptedTrash = await fetch(`${base}/api/v1/memories/${memoryId}`, {
+    method: 'DELETE',
+    headers: { authorization: `Bearer ${otherToken}` }
+  });
+  assert.equal(attemptedTrash.status, 404);
+
+  const ownerList = await json('/api/v1/memories', {
+    headers: { authorization: `Bearer ${ownerToken}` }
+  });
+  assert.equal(ownerList.body.memories.some(memory => memory.id === memoryId), true);
+});
