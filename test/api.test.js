@@ -214,6 +214,10 @@ test('share links require explicit memory selection and never expose unselected 
   assert.equal(trashed.status, 204);
   const hiddenAfterTrash = await json(`/api/v1/share/${versioned.body.share.token}`);
   assert.equal(hiddenAfterTrash.response.status, 404);
+  const cannotShareTrashed = await json('/api/share', {
+    method: 'POST', headers, body: JSON.stringify({ memoryIds: [selectedId] })
+  });
+  assert.equal(cannotShareTrashed.response.status, 404);
 
   const legacyNoSelection = await json('/api/share', {
     method: 'POST', headers, body: JSON.stringify({})
