@@ -30,9 +30,7 @@ jobs:
       - name: Install PostgreSQL client and AWS CLI
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-client python3-pip gnupg
-          python3 -m pip install --user awscli
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y postgresql-client awscli gnupg
       - name: Validate backup configuration
         run: node scripts/validate-backup-config.js
       - name: Verify PostgreSQL connectivity
