@@ -211,7 +211,8 @@ test('share links require explicit memory selection and never expose unselected 
   const trashed = await fetch(`${base}/api/v1/memories/${selectedId}`, {
     method: 'DELETE', headers: { authorization: `Bearer ${token}` }
   });
-  assert.equal(trashed.status, 204);
+  const trashBody = await trashed.text();
+  assert.equal(trashed.status, 204, trashBody);
   const hiddenAfterTrash = await json(`/api/v1/share/${versioned.body.share.token}`);
   assert.equal(hiddenAfterTrash.response.status, 404);
   const cannotShareTrashed = await json('/api/share', {
