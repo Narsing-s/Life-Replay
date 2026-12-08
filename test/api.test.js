@@ -191,7 +191,7 @@ test('share links require explicit memory selection and never expose unselected 
   }
 
   const selectedId = await createMemory('Selected memory');
-  await createMemory('Unselected private memory');
+  const otherPrivateId = await createMemory('Unselected private memory');
 
   const noSelection = await json('/api/v1/shares', {
     method: 'POST', headers, body: JSON.stringify({})
@@ -208,17 +208,24 @@ test('share links require explicit memory selection and never expose unselected 
   assert.equal(versionedStory.response.status, 200);
   assert.deepEqual(versionedStory.body.memories.map(m => m.id), [selectedId]);
 
+  const trashed = await fetch(`${base}/api/v1/memories/${selectedId}/trash`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(trashed.status, 204);
+  const hiddenAfterTrash = await json(`/api/v1/share/${versioned.body.share.token}`);
+  assert.equal(hiddenAfterTrash.response.status, 404);
+
   const legacyNoSelection = await json('/api/share', {
     method: 'POST', headers, body: JSON.stringify({})
   });
   assert.equal(legacyNoSelection.response.status, 400);
 
   const legacy = await json('/api/share', {
-    method: 'POST', headers, body: JSON.stringify({ memoryIds: [selectedId] })
+    method: 'POST', headers, body: JSON.stringify({ memoryIds: [otherPrivateId] })
   });
   assert.equal(legacy.response.status, 201);
   assert.ok(legacy.body.expiresAt);
   const legacyStory = await json(`/api/share/${legacy.body.token}`);
   assert.equal(legacyStory.response.status, 200);
-  assert.deepEqual(legacyStory.body.memories.map(m => m.id), [selectedId]);
+  assert.deepEqual(legacyStory.body.memories.map(m => m.id), [otherPrivateId]);
 });
