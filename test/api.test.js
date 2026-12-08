@@ -167,3 +167,69 @@ test('users cannot read or mutate another user memory', async () => {
   });
   assert.equal(ownerList.body.memories.some(memory => memory.id === memoryId), true);
 });
+
+
+test('share links require explicit memory selection and never expose unselected account memories', async () => {
+  const email = `share-${Date.now()}@example.com`;
+  const registration = await json('/api/auth/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Share Owner', email, password: 'correct-horse-battery-staple' })
+  });
+  assert.equal(registration.response.status, 201);
+  const token = registration.body.token;
+  const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
+
+  async function createMemory(title) {
+    const result = await json('/api/v1/memories', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title, caption: 'Share privacy regression test' })
+    });
+    assert.equal(result.response.status, 201);
+    return result.body.memory.id;
+  }
+
+  const selectedId = await createMemory('Selected memory');
+  const otherPrivateId = await createMemory('Unselected private memory');
+
+  const noSelection = await json('/api/v1/shares', {
+    method: 'POST', headers, body: JSON.stringify({})
+  });
+  assert.equal(noSelection.response.status, 400);
+
+  const versioned = await json('/api/v1/shares', {
+    method: 'POST', headers, body: JSON.stringify({ memoryIds: [selectedId] })
+  });
+  assert.equal(versioned.response.status, 201);
+  assert.deepEqual(versioned.body.share.memoryIds, [selectedId]);
+  assert.ok(versioned.body.share.expiresAt);
+  const versionedStory = await json(`/api/v1/share/${versioned.body.share.token}`);
+  assert.equal(versionedStory.response.status, 200);
+  assert.deepEqual(versionedStory.body.memories.map(m => m.id), [selectedId]);
+
+  const trashed = await fetch(`${base}/api/v1/memories/${selectedId}/trash`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(trashed.status, 204);
+  const hiddenAfterTrash = await json(`/api/v1/share/${versioned.body.share.token}`);
+  assert.equal(hiddenAfterTrash.response.status, 404);
+  const cannotShareTrashed = await json('/api/share', {
+    method: 'POST', headers, body: JSON.stringify({ memoryIds: [selectedId] })
+  });
+  assert.equal(cannotShareTrashed.response.status, 404);
+
+  const legacyNoSelection = await json('/api/share', {
+    method: 'POST', headers, body: JSON.stringify({})
+  });
+  assert.equal(legacyNoSelection.response.status, 400);
+
+  const legacy = await json('/api/share', {
+    method: 'POST', headers, body: JSON.stringify({ memoryIds: [otherPrivateId] })
+  });
+  assert.equal(legacy.response.status, 201);
+  assert.ok(legacy.body.expiresAt);
+  const legacyStory = await json(`/api/share/${legacy.body.token}`);
+  assert.equal(legacyStory.response.status, 200);
+  assert.deepEqual(legacyStory.body.memories.map(m => m.id), [otherPrivateId]);
+});
