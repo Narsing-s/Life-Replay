@@ -69,13 +69,22 @@ Deletes a memory owned by the authenticated user.
 
 ## Sharing
 
-### `POST /api/share`
+### `POST /api/share` and `POST /api/v1/shares`
 
-Creates a public share token for an authenticated story/memory collection.
+Create a share link for explicitly selected memories. The authenticated request body must include `memoryIds` containing 1–100 memory IDs owned by the caller. The API rejects missing, foreign, deleted, or unknown memory IDs. Links expire after seven days by default; the versioned endpoint accepts an `expiresAt` no more than 90 days in the future. No endpoint defaults to sharing an entire account timeline.
 
-### `GET /api/share/:token`
+Example request:
 
-Reads a public story represented by a valid share token.
+```json
+{
+  "memoryIds": ["memory-id-1"],
+  "title": "A few favorite moments"
+}
+```
+
+### `GET /api/share/:token` and `GET /api/v1/share/:token`
+
+Read only the memories explicitly attached to a valid, unexpired, non-revoked share token. Previously created legacy tokens without selected-memory records no longer return an account-wide timeline.
 
 ## Errors
 
