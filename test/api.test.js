@@ -110,7 +110,7 @@ test('invalid credentials are rejected without leaking details', async () => {
 
 test('users cannot read or mutate another user memory', async () => {
   async function register(name) {
-    const email = `${name.toLowerCase()}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
+    const email = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
     const { response, body } = await json('/api/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
