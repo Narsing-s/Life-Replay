@@ -208,8 +208,8 @@ test('share links require explicit memory selection and never expose unselected 
   assert.equal(versionedStory.response.status, 200);
   assert.deepEqual(versionedStory.body.memories.map(m => m.id), [selectedId]);
 
-  const trashed = await fetch(`${base}/api/v1/memories/${selectedId}/trash`, {
-    method: 'POST', headers: { authorization: `Bearer ${token}` }
+  const trashed = await fetch(`${base}/api/v1/memories/${selectedId}`, {
+    method: 'DELETE', headers: { authorization: `Bearer ${token}` }
   });
   assert.equal(trashed.status, 204);
   const hiddenAfterTrash = await json(`/api/v1/share/${versioned.body.share.token}`);
