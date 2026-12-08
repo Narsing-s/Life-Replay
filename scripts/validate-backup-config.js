@@ -17,7 +17,7 @@ function validateBackupConfig(env = process.env) {
   const missing = REQUIRED.filter(name => !String(env[name] || '').trim());
   const invalid = [];
 
-  if (env.PGPORT && (!/^\\d+$/.test(String(env.PGPORT)) || Number(env.PGPORT) < 1 || Number(env.PGPORT) > 65535)) {
+  if (env.PGPORT && (!/^\d+$/.test(String(env.PGPORT)) || Number(env.PGPORT) < 1 || Number(env.PGPORT) > 65535)) {
     invalid.push('PGPORT (must be an integer between 1 and 65535)');
   }
 
